@@ -1,7 +1,5 @@
 import type { Part } from './v0'
 
-type Delta = { content?: string; reasoning_content?: string }
-
 const editLabels = { create: '新建', update: '修改', delete: '删除', rename: '重命名', patch: '修改' }
 
 function inlineCode(value: string) {
@@ -24,51 +22,47 @@ function step(part: Part) {
   }
 }
 
-export class Renderer {
+export function renderContent(parts: Part[], summary: string) {
+  let content = ''
+  let hasProse = false
+  let previous: 'text' | 'step' | undefined
+  for (const part of parts) {
+    const prose = part.type === 'text'
+    const text = prose ? part.text : step(part)
+    if (!text) continue
+    const block = prose ? 'text' : 'step'
+    if (previous) content += previous === 'step' && block === 'step' ? '\n' : '\n\n'
+    content += text
+    previous = block
+    hasProse ||= prose
+  }
+  // Older or incomplete snapshots can carry the closing prose only in content.
+  if (!hasProse && summary) content += (content ? '\n\n' : '') + summary
+  return content
+}
+
+export class ReasoningStream {
   private cursor = 0
   private sent = ''
   private hasReasoning = false
-  private block: 'text' | 'step' | undefined
-  private warned = false;
 
-  *update(parts: Part[], final: boolean): Iterable<Delta> {
-    while (this.cursor < parts.length) {
+  update(parts: Part[]) {
+    let delta = ''
+    for (; this.cursor < parts.length; this.cursor++) {
       const part = parts[this.cursor]!
-      const settled = final || this.cursor < parts.length - 1
-      if (part.type === 'text' || part.type === 'thinking') {
-        const { text } = part
-        if (typeof text === 'string' && text.startsWith(this.sent)) {
-          const tail = text.slice(this.sent.length)
-          if (tail) {
-            const first = !this.sent
-            this.sent = text
-            if (part.type === 'thinking') {
-              const separator = first && this.hasReasoning ? '\n\n' : ''
-              this.hasReasoning = true
-              yield { reasoning_content: separator + tail }
-            } else {
-              const separator = first && this.block ? '\n\n' : ''
-              this.block = 'text'
-              yield { content: separator + tail }
-            }
-          }
-        } else if (!this.warned) {
-          this.warned = true
-          console.warn('v0 changed an already-streamed part; cannot retract OpenAI deltas')
-        }
-      } else {
-        if (!settled) break
-        const line = step(part)
-        if (line) {
-          const separator = this.block === 'step' ? '\n' : this.block ? '\n\n' : ''
-          this.block = 'step'
-          yield { content: separator + line }
+      if (part.type === 'thinking' && typeof part.text === 'string' && part.text.startsWith(this.sent)) {
+        const suffix = part.text.slice(this.sent.length)
+        if (suffix) {
+          if (this.hasReasoning && !this.sent) delta += '\n\n'
+          delta += suffix
+          this.sent = part.text
+          this.hasReasoning = true
         }
       }
-      if (!settled) break
-      this.cursor++
+      if (this.cursor === parts.length - 1) break
       this.sent = ''
     }
+    return delta
   }
 }
 

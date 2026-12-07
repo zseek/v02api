@@ -118,7 +118,7 @@ describe('conversation routing', () => {
 })
 
 describe('OpenAI translation', () => {
-  test('streams UTF-8 increments, final file paths, finish reason and opted-in usage', async () => {
+  test('streams UTF-8 reasoning increments and renders the final prose, file paths and opted-in usage', async () => {
     const app = createApp(async () => sse(
       message('chat_1', 'msg_1', '', null),
       { object: 'message.parts.chunk', id: 'msg_1', delta: { _t: 'a', 0: [{ type: 'thinking', text: '思' }] } },
@@ -134,8 +134,8 @@ describe('OpenAI translation', () => {
     expect(frames.pop()).toBe('[DONE]')
     const chunks = frames.map(frame => JSON.parse(frame))
     expect(chunks.flatMap(chunk => chunk.choices.map((choice: { delta: object }) => choice.delta))).toEqual([
-      { role: 'assistant' }, { reasoning_content: '思' }, { reasoning_content: '考' }, { content: '你' }, { content: '好' },
-      { content: '\n\n- 📝 修改 `app/page.tsx`' }, { content: expect.stringMatching(/^\n\n\[\]\(v0:\/\/chat_1\/msg_1\//) }, {},
+      { role: 'assistant' }, { reasoning_content: '思' }, { reasoning_content: '考' },
+      { content: '你好\n\n- 📝 修改 `app/page.tsx`' }, { content: expect.stringMatching(/^\n\n\[\]\(v0:\/\/chat_1\/msg_1\//) }, {},
     ])
     expect(chunks.at(-2).choices[0].finish_reason).toBe('length')
     expect(chunks.at(-1)).toMatchObject({ choices: [], usage: { prompt_tokens: 15, completion_tokens: 5, total_tokens: 20, prompt_tokens_details: { cached_tokens: 3 } } })
@@ -165,6 +165,19 @@ describe('OpenAI translation', () => {
     expect(response.status).toBe(422)
     expect(await response.json()).toMatchObject({ error: { code: 'content_policy_violation', message: 'Model declined' } })
     expect(calls).toBe(1)
+  })
+
+  test('keeps the closing prose when a completed message has only non-text parts', async () => {
+    const app = createApp(async () => sse(
+      message('chat_1', 'msg_1', '', null),
+      {
+        ...message('chat_1', 'msg_1', ''), content: '修改完成。',
+        parts: [{ type: 'file-edit', operation: 'update', path: 'app/page.tsx' }],
+      },
+    ))
+    const response = await app.fetch(request([user('改首页')], {}, key, { 'X-V0-Chat-Id': 'chat_1' }))
+    const data = await response.json()
+    expect(data.choices[0].message.content.split('\n\n[](')[0]).toBe('- 📝 修改 `app/page.tsx`\n\n修改完成。')
   })
 
   test('does not report successful completion after a truncated upstream stream', async () => {

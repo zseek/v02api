@@ -1,5 +1,5 @@
 import { ApiError, asApiError, invalid } from './errors'
-import { pendingTask, Renderer } from './render'
+import { pendingTask, ReasoningStream, renderContent } from './render'
 import { continuation, forkNotice, forkPrompt, marker, readTurn } from './turn'
 import { applyParts, events, V0Client, type Fetch, type Message, type Part, type Usage } from './v0'
 
@@ -94,9 +94,8 @@ export async function chatCompletions(
       choices: [{ index: 0, delta, finish_reason, logprobs: null }],
       ...(turn.includeUsage && { usage: null }),
     })
-    const renderer = new Renderer()
-    let content = ''
-    let reasoning = ''
+    const reasoningStream = new ReasoningStream()
+    const notice = fork ? `${forkNotice}\n\n` : ''
     let parts: Part[] = first.object === 'message' ? first.parts : []
     let usage: Usage | undefined
     let message: Message | undefined = first.object === 'message' && first.finishReason !== null ? first : undefined
@@ -104,10 +103,7 @@ export async function chatCompletions(
 
     async function* generate() {
       if (turn.stream) yield choice({ role: 'assistant' })
-      if (fork) {
-        content = `${forkNotice}\n\n`
-        if (turn.stream) yield choice({ content })
-      }
+      if (turn.stream && notice) yield choice({ content: notice })
       while (!message && !closingChat) {
         const next = await source.next()
         signal.throwIfAborted()
@@ -143,10 +139,8 @@ export async function chatCompletions(
             break
         }
         if (turn.stream && (event.object === 'message.parts.chunk' || (event.object === 'message' && !message))) {
-          for (const delta of renderer.update(parts, false)) {
-            if (delta.content) content += delta.content
-            yield choice(delta)
-          }
+          const delta = reasoningStream.update(parts)
+          if (delta) yield choice({ reasoning_content: delta })
         }
       }
       state.finished = true
@@ -159,17 +153,16 @@ export async function chatCompletions(
       }
       if (message.role !== 'assistant' || message.chatId !== state.chatId || message.finishReason === null) throw incompleteStream()
       if (message.finishReason === 'error') throw new ApiError(502, 'v0 generation failed', 'upstream_generation_failed')
-      for (const delta of renderer.update(message.parts, true)) {
-        if (delta.content) content += delta.content
-        if (turn.stream) yield choice(delta)
-        else if (delta.reasoning_content) reasoning += delta.reasoning_content
-      }
+      const reasoning = reasoningStream.update(message.parts)
+      // v0 can rewrite provisional prose; OpenAI deltas cannot retract it.
+      let body = renderContent(message.parts, message.content ?? '')
       const pending = pendingTask(message.parts)
-      if (pending) {
-        const text = `${content ? '\n\n' : ''}${pending}`
-        content += text
-        if (turn.stream) yield choice({ content: text })
+      if (pending) body += (body ? '\n\n' : '') + pending
+      if (turn.stream) {
+        if (reasoning) yield choice({ reasoning_content: reasoning })
+        if (body) yield choice({ content: body })
       }
+      const content = notice + body
       const seal = marker(turn, key, message.chatId, message.id, content)
       const finish = message.finishReason === 'length' ? 'length' : message.finishReason === 'content-filter' ? 'content_filter' : 'stop'
       const tokens = (usage ?? message.usage)?.tokens

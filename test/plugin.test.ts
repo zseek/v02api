@@ -21,6 +21,8 @@ function v0Stream(...events: object[]) {
 
 test('magpie uses the selected account, streams a first turn and resumes only under the same key', async () => {
   const model = 'google/gemini-4-hydrogen'
+  const draft = '答案是 41。\n\n  *'
+  const final = '答案是 41。\n\n- 加一得到 42。'
   const calls: { path: string; auth: string | null }[] = []
   const fetcher: Fetch = async (url, init) => {
     const path = new URL(url).pathname
@@ -30,8 +32,12 @@ test('magpie uses the selected account, streams a first turn and resumes only un
       expect(JSON.parse(String(init.body)).modelConfiguration.modelId).toBe(model)
     }
     const chatId = auth === 'Bearer key-a' ? 'chat_a' : 'chat_b'
-    const first = { object: 'message', id: 'msg_1', chatId, role: 'assistant', finishReason: 'stop', parts: [{ type: 'text', text: '41' }] }
-    if (path === '/v2/chats/stream') return v0Stream({ object: 'chat', id: chatId }, { object: 'chat', id: chatId })
+    const first = { object: 'message', id: 'msg_1', chatId, role: 'assistant', finishReason: 'stop', content: final, parts: [{ type: 'text', text: final }] }
+    if (path === '/v2/chats/stream') return v0Stream(
+      { object: 'chat', id: chatId },
+      { object: 'message.parts.chunk', id: first.id, delta: { _t: 'a', 0: [{ type: 'text', text: draft }] } },
+      { object: 'chat', id: chatId },
+    )
     if (path.endsWith('/messages/msg_1')) return Response.json(first)
     if (path.endsWith('/messages')) return Response.json({ messages: [first] })
     if (path === '/v2/chats/chat_a/messages/stream') {
@@ -50,6 +56,7 @@ test('magpie uses the selected account, streams a first turn and resumes only un
   const frames = (await r1.text()).trim().split('\n\n')
   expect(frames.pop()).toBe('data: [DONE]')
   const content = frames.map(frame => JSON.parse(frame.slice(6)).choices[0].delta.content ?? '').join('')
+  expect(content.split('\n\n[](')[0]).toBe(final)
   const history = [u1, { role: 'assistant', content }, contents('Add one')]
   const r2 = await a.fetch!(new Request(url, chatRequest(history, false, model)))
   expect(r2.headers.get('X-V0-Chat-Id')).toBe('chat_a')

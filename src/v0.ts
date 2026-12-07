@@ -23,7 +23,9 @@ const headSchema = z.object({
   finishReason: z.enum(['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other']).nullable(),
 })
 const partsSchema = z.array(z.custom<Part>(value => value !== null && typeof value === 'object' && 'type' in value && typeof value.type === 'string'))
-const messageSchema = headSchema.extend({ chatId: idSchema, parts: partsSchema, usage: usageSchema.optional() })
+const messageSchema = headSchema.extend({
+  chatId: idSchema, content: z.string().optional(), parts: partsSchema, usage: usageSchema.optional(),
+})
 const headPage = z.object({ messages: z.array(headSchema) })
 const eventEnvelope = z.object({ object: z.string() })
 const eventId = z.object({ id: idSchema })
