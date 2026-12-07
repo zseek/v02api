@@ -4,7 +4,10 @@ import type { Fetch } from '../src/v0'
 
 const key = 'test-v0-key'
 const model = 'v0-mini'
-const usage = { tokens: { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, total: 20 } }
+const usage = {
+  tokens: { input: 10, output: 5, cacheRead: 3, cacheWrite: 2, total: 20 },
+  creditsCost: { input: 0.01, output: 0.02, cacheRead: 0.003, cacheWrite: 0.004, total: 0.037 },
+}
 const request = (messages: unknown[], extra = {}, token = key, headers = {}) => new Request('http://gateway/v1/chat/completions', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...headers },
@@ -118,7 +121,7 @@ describe('conversation routing', () => {
 })
 
 describe('OpenAI translation', () => {
-  test('streams UTF-8 reasoning increments and renders the final prose, file paths and opted-in usage', async () => {
+  test('streams UTF-8 reasoning and returns final prose, file paths and usage without opting in', async () => {
     const app = createApp(async () => sse(
       message('chat_1', 'msg_1', '', null),
       { object: 'message.parts.chunk', id: 'msg_1', delta: { _t: 'a', 0: [{ type: 'thinking', text: '思' }] } },
@@ -129,7 +132,7 @@ describe('OpenAI translation', () => {
         { type: 'thinking', text: '思考' }, { type: 'text', text: '你好' }, { type: 'file-edit', operation: 'update', path: 'app/page.tsx' },
       ] },
     ))
-    const response = await app.fetch(request([user('完成')], { stream: true, stream_options: { include_usage: true } }, key, { 'X-V0-Chat-Id': 'chat_1' }))
+    const response = await app.fetch(request([user('完成')], { stream: true, stream_options: { include_usage: false } }, key, { 'X-V0-Chat-Id': 'chat_1' }))
     const frames = (await response.text()).trim().split('\n\n').map(frame => frame.slice(6))
     expect(frames.pop()).toBe('[DONE]')
     const chunks = frames.map(frame => JSON.parse(frame))
@@ -138,12 +141,16 @@ describe('OpenAI translation', () => {
       { content: '你好\n\n- 📝 修改 `app/page.tsx`' }, { content: expect.stringMatching(/^\n\n\[\]\(v0:\/\/chat_1\/msg_1\//) }, {},
     ])
     expect(chunks.at(-2).choices[0].finish_reason).toBe('length')
-    expect(chunks.at(-1)).toMatchObject({ choices: [], usage: { prompt_tokens: 15, completion_tokens: 5, total_tokens: 20, prompt_tokens_details: { cached_tokens: 3 } } })
+    expect(chunks.map(chunk => chunk.usage).filter(value => value != null)).toEqual([{
+      prompt_tokens: 15, completion_tokens: 5, total_tokens: 20,
+      prompt_tokens_details: { cached_tokens: 3, cache_write_tokens: 2 }, credit: 0.037,
+    }])
+    expect(chunks.at(-1).choices).toEqual([])
   })
 
   test('uses a real terminal reason for new chats and displays pending questions', async () => {
     const app = createApp(async url => new URL(url).pathname === '/v2/chats/stream'
-      ? sse(chat('chat_1'), { object: 'message.usage', id: 'msg_1', usage }, chat('chat_1'))
+      ? sse(chat('chat_1'), { object: 'message.usage', id: 'msg_1', usage: { tokens: usage.tokens } }, chat('chat_1'))
       : Response.json({ ...message('chat_1', 'msg_1', '', 'tool-calls'), parts: [{
         type: 'agent-action', name: 'ask_user_questions', summary: '等待你的选择',
         data: { questions: [{ question: '哪种配色？', options: [{ label: '蓝' }, { label: '绿' }] }] },
@@ -153,6 +160,10 @@ describe('OpenAI translation', () => {
     expect(data.choices[0].finish_reason).toBe('stop')
     expect(data.choices[0].message.content).toContain('哪种配色？：蓝 / 绿')
     expect(data.choices[0].message.content).toContain('请到 v0.app 处理')
+    expect(data.usage).toEqual({
+      prompt_tokens: 15, completion_tokens: 5, total_tokens: 20,
+      prompt_tokens_details: { cached_tokens: 3, cache_write_tokens: 2 }, credit: 0.037,
+    })
   })
 
   test('propagates upstream refusals as HTTP errors and never reposts', async () => {
@@ -172,12 +183,15 @@ describe('OpenAI translation', () => {
       message('chat_1', 'msg_1', '', null),
       {
         ...message('chat_1', 'msg_1', ''), content: '修改完成。',
+        usage: { tokens: usage.tokens },
         parts: [{ type: 'file-edit', operation: 'update', path: 'app/page.tsx' }],
       },
     ))
     const response = await app.fetch(request([user('改首页')], {}, key, { 'X-V0-Chat-Id': 'chat_1' }))
     const data = await response.json()
     expect(data.choices[0].message.content.split('\n\n[](')[0]).toBe('- 📝 修改 `app/page.tsx`\n\n修改完成。')
+    expect(data.usage.completion_tokens).toBe(5)
+    expect(data.usage).not.toHaveProperty('credit')
   })
 
   test('does not report successful completion after a truncated upstream stream', async () => {

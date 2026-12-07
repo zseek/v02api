@@ -17,7 +17,6 @@ const schema = z.object({
     function_call: z.unknown().optional(),
   })).min(1),
   stream: z.boolean().optional(),
-  stream_options: z.object({ include_usage: z.boolean().optional() }).nullish(),
   n: z.literal(1).nullish(),
   tools: z.array(z.unknown()).max(0).nullish(),
   functions: z.array(z.unknown()).max(0).nullish(),
@@ -29,7 +28,6 @@ export const forkNotice = '> 已新建 v0 对话，并带入客户端保留的�
 export interface Turn {
   model: string
   stream: boolean
-  includeUsage: boolean
   entries: Entry[]
   previous: number
   prompt: Prompt
@@ -94,7 +92,6 @@ function prepareTurn(value: unknown): Turn {
   return {
     model: input.model,
     stream: input.stream ?? false,
-    includeUsage: input.stream_options?.include_usage ?? false,
     entries,
     previous,
     prompt: {

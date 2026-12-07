@@ -3,7 +3,6 @@ import { z } from 'zod'
 import { ApiError } from './errors'
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
-export type Usage = { tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } }
 export type Part =
   | { type: 'text' | 'thinking'; text: string }
   | { type: 'file-read'; paths: string[] }
@@ -12,9 +11,11 @@ export type Part =
   | { type: 'bash'; command: string; exitCode?: number }
   | { type: 'tool-call'; name: string; status: string; suggestedPermissions?: unknown[] }
   | { type: 'agent-action'; name: string; summary: string; data?: { questions?: { question: string; options: { label: string }[] }[] } }
-const usageSchema = z.object({ tokens: z.object({
-  input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), total: z.number(),
-}) })
+const usageSchema = z.object({
+  tokens: z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), total: z.number() }),
+  creditsCost: z.object({ total: z.number() }).optional(),
+})
+export type Usage = z.infer<typeof usageSchema>
 const idSchema = z.string().regex(/^[\w-]+$/)
 const headSchema = z.object({
   id: idSchema,

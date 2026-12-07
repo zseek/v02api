@@ -92,7 +92,7 @@ export async function chatCompletions(
     const choice = (delta: Delta, finish_reason: string | null = null) => ({
       ...base,
       choices: [{ index: 0, delta, finish_reason, logprobs: null }],
-      ...(turn.includeUsage && { usage: null }),
+      usage: null,
     })
     const reasoningStream = new ReasoningStream()
     const notice = fork ? `${forkNotice}\n\n` : ''
@@ -166,11 +166,13 @@ export async function chatCompletions(
       const seal = marker(turn, key, message.chatId, message.id, content)
       const finish = message.finishReason === 'length' ? 'length' : message.finishReason === 'content-filter' ? 'content_filter' : 'stop'
       const tokens = (usage ?? message.usage)?.tokens
+      const credit = usage?.creditsCost?.total ?? message.usage?.creditsCost?.total
       const metrics = tokens ? {
         prompt_tokens: tokens.input + tokens.cacheRead + tokens.cacheWrite,
         completion_tokens: tokens.output,
         total_tokens: tokens.total,
-        prompt_tokens_details: { cached_tokens: tokens.cacheRead },
+        prompt_tokens_details: { cached_tokens: tokens.cacheRead, cache_write_tokens: tokens.cacheWrite },
+        ...(credit !== undefined && { credit }),
       } : null
       return { content: content + seal, seal, reasoning, finish, metrics }
     }
@@ -198,7 +200,7 @@ export async function chatCompletions(
           const { seal, finish, metrics } = result.value
           yield choice({ content: seal })
           yield choice({}, finish)
-          if (turn.includeUsage && metrics) yield { ...base, choices: [], usage: metrics }
+          if (metrics) yield { ...base, choices: [], usage: metrics }
           return true
         }
       } catch (error) {

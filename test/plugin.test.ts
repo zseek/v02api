@@ -23,6 +23,7 @@ test('magpie uses the selected account, streams a first turn and resumes only un
   const model = 'google/gemini-4-hydrogen'
   const draft = '答案是 41。\n\n  *'
   const final = '答案是 41。\n\n- 加一得到 42。'
+  const usage = { tokens: { input: 10, output: 4, cacheRead: 2, cacheWrite: 3, total: 19 }, creditsCost: { total: 0 } }
   const calls: { path: string; auth: string | null }[] = []
   const fetcher: Fetch = async (url, init) => {
     const path = new URL(url).pathname
@@ -36,6 +37,7 @@ test('magpie uses the selected account, streams a first turn and resumes only un
     if (path === '/v2/chats/stream') return v0Stream(
       { object: 'chat', id: chatId },
       { object: 'message.parts.chunk', id: first.id, delta: { _t: 'a', 0: [{ type: 'text', text: draft }] } },
+      ...(auth === 'Bearer key-a' ? [{ object: 'message.usage', id: first.id, usage }] : []),
       { object: 'chat', id: chatId },
     )
     if (path.endsWith('/messages/msg_1')) return Response.json(first)
@@ -55,7 +57,12 @@ test('magpie uses the selected account, streams a first turn and resumes only un
   expect(r1.headers.get('X-V0-Chat-Id')).toBe('chat_a')
   const frames = (await r1.text()).trim().split('\n\n')
   expect(frames.pop()).toBe('data: [DONE]')
-  const content = frames.map(frame => JSON.parse(frame.slice(6)).choices[0].delta.content ?? '').join('')
+  const chunks = frames.map(frame => JSON.parse(frame.slice(6)))
+  expect(chunks.at(-1)).toMatchObject({ choices: [], usage: {
+    prompt_tokens: 15, completion_tokens: 4, total_tokens: 19,
+    prompt_tokens_details: { cached_tokens: 2, cache_write_tokens: 3 }, credit: 0,
+  } })
+  const content = chunks.map(chunk => chunk.choices[0]?.delta.content ?? '').join('')
   expect(content.split('\n\n[](')[0]).toBe(final)
   const history = [u1, { role: 'assistant', content }, contents('Add one')]
   const r2 = await a.fetch!(new Request(url, chatRequest(history, false, model)))
