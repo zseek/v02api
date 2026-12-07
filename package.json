@@ -1,0 +1,23 @@
+{
+  "name": "v0-openai-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { "./server": "./src/plugin.ts" },
+  "magpie": { "name": "v0 by Vercel", "maxConcurrency": 2 },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun --watch src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "jsondiffpatch": "^0.7.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
